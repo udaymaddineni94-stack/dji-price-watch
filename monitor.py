@@ -16,7 +16,7 @@ COMBO_LIMITS_THB = {
     "fmc_rcn3": 26000,      # Fly More Combo (RC-N3)
     "fmc_rc2": 28000,       # Fly More Combo (RC 2 screen remote)
     "fmc_plus_rc2": 36000,  # Fly More Combo Plus (RC 2)
-    "unknown": 0,           # Skip if scraper cannot identify the combo
+    "unknown": 21000,           # Skip if scraper cannot identify the combo
 }
 
 MIN_PRICE_THB = float(os.getenv("MIN_PRICE_THB", "10000"))
