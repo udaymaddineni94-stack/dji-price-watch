@@ -12,10 +12,10 @@ import requests
 # EDIT ONLY THIS BOX (set 0 to ignore a combo completely)
 # ==========================================================
 COMBO_LIMITS_THB = {
-    "standard": 18000,          # Drone + RC-N3 (no Fly More) -> 0 means skip
-    "fmc_rcn3": 23000,      # Fly More Combo (RC-N3)
-    "fmc_rc2": 25000,       # Fly More Combo (RC 2 screen remote)
-    "fmc_plus_rc2": 33000,  # Fly More Combo Plus (RC 2)
+    "standard": 21000,          # Drone + RC-N3 (no Fly More) -> 0 means skip
+    "fmc_rcn3": 26000,      # Fly More Combo (RC-N3)
+    "fmc_rc2": 28000,       # Fly More Combo (RC 2 screen remote)
+    "fmc_plus_rc2": 36000,  # Fly More Combo Plus (RC 2)
     "unknown": 0,           # Skip if scraper cannot identify the combo
 }
 
