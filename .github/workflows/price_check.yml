@@ -4,7 +4,7 @@ on:
   schedule:
     # "0 * * * *"   = every 1 hour (~720 checks/month; about $4.32 in result fees)
     # "0 */2 * * *" = every 2 hours (half the credit usage)
-    - cron: "0 * * * *"
+    - cron: "0 */2 * * *"
   workflow_dispatch:
 
 permissions:
