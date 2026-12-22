@@ -12,15 +12,20 @@ import requests
 # EDIT ONLY THIS BOX (set 0 to ignore a combo completely)
 # ==========================================================
 COMBO_LIMITS_THB = {
-    "standard": 21000,          # Drone + RC-N3 (no Fly More) -> 0 means skip
-    "fmc_rcn3": 26000,      # Fly More Combo (RC-N3)
-    "fmc_rc2": 28000,       # Fly More Combo (RC 2 screen remote)
-    "fmc_plus_rc2": 36000,  # Fly More Combo Plus (RC 2)
-    "unknown": 21000,           # Skip if scraper cannot identify the combo
+    "standard": 0,          # Base "Mini 5 Pro" kit (฿25,690 usual) -> 0 means skip
+    "fmc_rcn3": 18000,      # Fly More Combo (RC-N3)
+    "fmc_rc2": 18000,       # Fly More Combo (RC 2 screen remote)
+    "fmc_plus_rc2": 18000,  # Fly More Combo Plus (RC 2)
+    "unknown": 0,           # Skip if scraper cannot identify the combo
 }
 
 MIN_PRICE_THB = float(os.getenv("MIN_PRICE_THB", "10000"))
 MIN_DROP_TO_REALERT_THB = float(os.getenv("MIN_DROP_TO_REALERT_THB", "200"))
+
+# How long to wait for Apify before checking partial results and aborting (seconds).
+# 480s = 8 minutes, leaving ~2 minutes inside GitHub Actions' 10-minute job timeout.
+MAX_WAIT_SECS = int(os.getenv("APIFY_MAX_WAIT_SECS", "480"))
+APIFY_RUN_TIMEOUT_SECS = int(os.getenv("APIFY_RUN_TIMEOUT_SECS", "510"))
 # ==========================================================
 
 COMBO_LABELS = {
@@ -99,11 +104,12 @@ def first_valid_price(*values: Any) -> float | None:
 
 
 def _match_combo_text(text: str) -> str:
-    has_fly_more = bool(re.search(r"(fly\s*more|\bfmc\b)", text))
-    has_plus = bool(re.search(r"\bplus\b", text))
-    has_rc2 = bool(re.search(r"\brc\s*-?\s*2\b", text))
-    has_rcn3 = bool(re.search(r"\brc\s*-?\s*n\s*3\b", text))
-    has_standard = bool(re.search(r"(standard|รุ่นมาตรฐาน)", text))
+    normalized = re.sub(r"\s+", " ", text.lower()).strip()
+    has_fly_more = bool(re.search(r"(fly\s*more|\bfmc\b)", normalized))
+    has_plus = bool(re.search(r"\bplus\b", normalized))
+    has_rc2 = bool(re.search(r"\brc\s*-?\s*2\b", normalized))
+    has_rcn3 = bool(re.search(r"\brc\s*-?\s*n\s*3\b", normalized))
+    has_standard = bool(re.search(r"(standard|รุ่นมาตรฐาน)", normalized))
 
     if has_fly_more and has_plus:
         return "fmc_plus_rc2"
@@ -114,6 +120,9 @@ def _match_combo_text(text: str) -> str:
     if has_standard and not has_fly_more:
         return "standard"
     if has_rcn3 and not has_fly_more:
+        return "standard"
+    # DJI Official Store labels the base Standard kit button simply "Mini 5 Pro"
+    if re.fullmatch(r"(?:dji\s+)?mini\s*5\s*pro", normalized):
         return "standard"
     return "unknown"
 
@@ -315,6 +324,42 @@ def expand_item_candidates(raw: dict[str, Any]) -> list[dict[str, Any]]:
     }]
 
 
+def abort_apify_run(run_id: str, headers: dict[str, str]) -> None:
+    try:
+        abort_resp = requests.post(
+            f"https://api.apify.com/v2/actor-runs/{run_id}/abort",
+            headers=headers,
+            timeout=30,
+        )
+        if abort_resp.ok:
+            print(f"Aborted stuck Apify run: {run_id}", flush=True)
+        else:
+            print(
+                f"WARNING: Could not abort Apify run {run_id} (HTTP {abort_resp.status_code}).",
+                flush=True,
+            )
+    except requests.RequestException as exc:
+        print(f"WARNING: Error aborting Apify run {run_id}: {exc}", flush=True)
+
+
+def fetch_dataset_items(dataset_id: str, headers: dict[str, str]) -> list[dict[str, Any]]:
+    items_resp = requests.get(
+        f"https://api.apify.com/v2/datasets/{dataset_id}/items?clean=true&limit=200",
+        headers=headers,
+        timeout=45,
+    )
+    if not items_resp.ok:
+        raise RuntimeError(
+            f"Apify dataset fetch failed (HTTP {items_resp.status_code}): {items_resp.text[:300]}"
+        )
+    raw_items = items_resp.json()
+    if not isinstance(raw_items, list):
+        raise RuntimeError(
+            f"Unexpected Apify dataset format: {type(raw_items).__name__}"
+        )
+    return raw_items
+
+
 def fetch_official_store_items(
     apify_token: str, apify_actor_id: str, apify_input_json: str
 ) -> list[dict[str, Any]]:
@@ -330,8 +375,13 @@ def fetch_official_store_items(
         "Content-Type": "application/json",
     }
 
+    start_time = time.time()
+    deadline = start_time + MAX_WAIT_SECS
+    initial_wait = max(1, min(60, MAX_WAIT_SECS))
+
     resp = requests.post(
-        f"https://api.apify.com/v2/acts/{apify_actor_id}/runs?waitForFinish=60",
+        f"https://api.apify.com/v2/acts/{apify_actor_id}/runs"
+        f"?waitForFinish={initial_wait}&timeout={APIFY_RUN_TIMEOUT_SECS}",
         headers=headers,
         json=actor_input,
         timeout=90,
@@ -346,36 +396,44 @@ def fetch_official_store_items(
     dataset_id = run_data["defaultDatasetId"]
     print(f"Apify run started: {run_id} (status: {status})", flush=True)
 
-    deadline = time.time() + 300
-    while status in ("READY", "RUNNING") and time.time() < deadline:
+    while status in ("READY", "RUNNING"):
+        remaining = int(deadline - time.time())
+        if remaining <= 0:
+            break
+        wait_secs = max(1, min(60, remaining))
         poll_resp = requests.get(
-            f"https://api.apify.com/v2/actor-runs/{run_id}?waitForFinish=60",
+            f"https://api.apify.com/v2/actor-runs/{run_id}?waitForFinish={wait_secs}",
             headers=headers,
-            timeout=90,
+            timeout=wait_secs + 30,
         )
         if not poll_resp.ok:
+            abort_apify_run(run_id, headers)
             raise RuntimeError(
                 f"Apify poll failed (HTTP {poll_resp.status_code}): {poll_resp.text[:300]}"
             )
         status = poll_resp.json()["data"]["status"]
-        print(f"Apify run status: {status}", flush=True)
+        elapsed = int(time.time() - start_time)
+        print(f"Apify run status: {status} ({elapsed}s elapsed)", flush=True)
 
-    if status != "SUCCEEDED":
-        raise RuntimeError(f"Apify run {run_id} ended with status: {status}")
-
-    items_resp = requests.get(
-        f"https://api.apify.com/v2/datasets/{dataset_id}/items?clean=true&limit=200",
-        headers=headers,
-        timeout=60,
-    )
-    if not items_resp.ok:
-        raise RuntimeError(
-            f"Apify dataset fetch failed (HTTP {items_resp.status_code}): {items_resp.text[:300]}"
-        )
-    raw_items = items_resp.json()
-    if not isinstance(raw_items, list):
-        raise RuntimeError(
-            f"Unexpected Apify dataset format: {type(raw_items).__name__}"
+    raw_items: list[dict[str, Any]] = []
+    if status == "SUCCEEDED":
+        raw_items = fetch_dataset_items(dataset_id, headers)
+    else:
+        # Before giving up on a timed-out run, check if results were already written
+        if status in ("READY", "RUNNING"):
+            try:
+                raw_items = fetch_dataset_items(dataset_id, headers)
+            except RuntimeError:
+                raw_items = []
+            abort_apify_run(run_id, headers)
+        if not raw_items:
+            raise RuntimeError(
+                f"Apify run {run_id} did not finish within {MAX_WAIT_SECS}s "
+                f"(last status: {status})."
+            )
+        print(
+            f"Recovered {len(raw_items)} dataset record(s) written before timeout.",
+            flush=True,
         )
 
     print(f"Raw records returned by Apify: {len(raw_items)}", flush=True)
