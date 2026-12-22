@@ -12,11 +12,11 @@ import requests
 # EDIT ONLY THIS BOX (set 0 to ignore a combo completely)
 # ==========================================================
 COMBO_LIMITS_THB = {
-    "standard": 0,          # Base "Mini 5 Pro" kit (฿25,690 usual) -> 0 means skip
-    "fmc_rcn3": 18000,      # Fly More Combo (RC-N3)
-    "fmc_rc2": 18000,       # Fly More Combo (RC 2 screen remote)
-    "fmc_plus_rc2": 18000,  # Fly More Combo Plus (RC 2)
-    "unknown": 0,           # Skip if scraper cannot identify the combo
+    "standard": 18000,          # Base "Mini 5 Pro" kit (฿25,690 usual) -> 0 means skip
+    "fmc_rcn3": 27000,      # Fly More Combo (RC-N3)
+    "fmc_rc2": 31000,       # Fly More Combo (RC 2 screen remote)
+    "fmc_plus_rc2": 36000,  # Fly More Combo Plus (RC 2)
+    "unknown": 19000,           # Skip if scraper cannot identify the combo
 }
 
 MIN_PRICE_THB = float(os.getenv("MIN_PRICE_THB", "10000"))
